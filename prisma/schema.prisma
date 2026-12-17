@@ -656,6 +656,18 @@ model CandidateJob {
   applicantMessage  String?
   ipAddress         String?
   userAgent         String?
+  // Etapa "Em teste": acompanhamento do período de teste na loja
+  trialStartedAt DateTime?
+  trialStatus    TrialStatus?
+  trialHireDate  DateTime? // data de contratação prevista
+  trialNote      String?
+  // Contrato de experiência: decisão ao fim de cada período (1º: 30 dias; 2º: até 90 dias)
+  exp1Decision  ExperienceDecision?
+  exp1DecidedAt DateTime?
+  exp1Note      String?
+  exp2Decision  ExperienceDecision?
+  exp2DecidedAt DateTime?
+  exp2Note      String?
 
   candidate  Candidate        @relation(fields: [candidateId], references: [id], onDelete: Cascade)
   resume     Attachment?      @relation("ApplicationResume", fields: [resumeId], references: [id], onDelete: SetNull)
@@ -1151,4 +1163,16 @@ model JobBehavioralProfile {
 
   @@index([updatedById])
   @@map("job_behavioral_profiles")
+}
+
+enum TrialStatus {
+  IN_TRIAL
+  APPROVED
+  IN_ADMISSION
+}
+
+enum ExperienceDecision {
+  EXTENDED // prorrogado para o 2º período (só no 1º)
+  EFFECTIVE // efetivado
+  TERMINATED // desligado
 }

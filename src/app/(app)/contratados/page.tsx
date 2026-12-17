@@ -113,7 +113,7 @@ async function Content({ searchParams }: { searchParams: PageProps<"/contratados
                       </td>
                       <td className="px-3 py-3">{r.job.title}<p className="text-[12.5px] text-muted">{r.job.store.name}</p></td>
                       <td className="px-3 py-3 tabular">{r.hiredAt ? formatDate(r.hiredAt) : "—"}</td>
-                      <td className="px-3 py-3"><ExperienceBadge hiredAt={r.hiredAt} /></td>
+                      <td className="px-3 py-3"><ExperienceBadge hiredAt={r.hiredAt} decisions={r} /></td>
                       <td className="px-3 py-3">
                         <AdmissionBadge status={r.admission?.status ?? null} />
                         {r.admission?.status === "PENDING" && r.admission.tokenExpiresAt && r.admission.tokenExpiresAt < new Date() && <Badge tone="danger" className="ml-1">Link vencido</Badge>}

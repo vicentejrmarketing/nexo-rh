@@ -13,6 +13,8 @@ import { AdmissionBadge } from "@/components/admission/status";
 import { AdmissionLink, FileReview, FinishReview, ReopenButton } from "@/components/admission/panel";
 import { ExperienceTimeline } from "@/components/admission/experience";
 import { HireDateEditor } from "@/components/admission/hire-date";
+import { ExperienceDecisionForm, UndoDecisionButton } from "@/components/admission/experience-decision";
+import { TRIAL_STATUS_LABEL } from "@/lib/experience";
 import { dayKey } from "@/lib/period";
 import { formatBytes } from "@/lib/format";
 import { requirePageActor } from "@/server/auth/current-user";
@@ -57,6 +59,7 @@ async function Content({ params }: { params: PageProps<"/contratados/[id]">["par
   const files = a?.files ?? [];
   const reviewable = canManage && (a?.status === "SUBMITTED" || a?.status === "CHANGES_REQUESTED");
   const approved = files.filter((f) => f.status === "APPROVED");
+  const nextPeriod: 1 | 2 | null = !p.exp1Decision ? 1 : p.exp1Decision === "EXTENDED" && !p.exp2Decision ? 2 : null;
   const folder = DOC_KINDS.map((k) => ({ kind: k, info: DOC_INFO[k], files: approved.filter((f) => f.kind === k) })).filter((g) => g.info.required || g.files.length);
   const folderMissing = folder.filter((g) => g.info.required && !g.files.length);
 
@@ -77,8 +80,18 @@ async function Content({ params }: { params: PageProps<"/contratados/[id]">["par
 
       <div className="mb-5 grid gap-5 xl:grid-cols-2">
         <Panel title="Contrato de experiência" icon={CalendarCheck}>
-          {p.hiredAt ? <ExperienceTimeline hiredAt={p.hiredAt} /> : <p className="text-[13.5px] text-muted">Data de contratação não registrada.</p>}
-          {canManage && <div className="mt-3"><HireDateEditor processId={p.id} value={p.hiredAt ? dayKey(p.hiredAt) : ""} /></div>}
+          {p.hiredAt ? (
+            <ExperienceTimeline hiredAt={p.hiredAt}
+              first={{ decision: p.exp1Decision, at: p.exp1DecidedAt, note: p.exp1Note }}
+              second={{ decision: p.exp2Decision, at: p.exp2DecidedAt, note: p.exp2Note }} />
+          ) : <p className="text-[13.5px] text-muted">Data de contratação não registrada.</p>}
+          {canManage && p.hiredAt && nextPeriod && <div className="mt-3"><ExperienceDecisionForm processId={p.id} period={nextPeriod} /></div>}
+          {canManage && (
+            <div className="mt-3 flex flex-wrap gap-2">
+              <HireDateEditor processId={p.id} value={p.hiredAt ? dayKey(p.hiredAt) : ""} />
+              {(p.exp1Decision || p.exp2Decision) && <UndoDecisionButton processId={p.id} />}
+            </div>
+          )}
         </Panel>
 
         <Panel title="Pasta do colaborador" icon={FolderSimpleUser}>
@@ -203,6 +216,8 @@ async function Content({ params }: { params: PageProps<"/contratados/[id]">["par
             { label: "Trabalhando quando se inscreveu", value: p.currentlyEmployed === null ? "—" : p.currentlyEmployed ? "Sim" : "Não" },
             { label: "Inscrição", value: `${formatDate(p.appliedAt)} · ${SOURCE_LABEL[p.source]}` },
             { label: "Contratado em", value: p.hiredAt ? formatDate(p.hiredAt) : "—" },
+            { label: "Período de teste", value: p.trialStartedAt ? `Início em ${formatDate(p.trialStartedAt)}${p.trialStatus ? ` · ${TRIAL_STATUS_LABEL[p.trialStatus]}` : ""}${p.trialHireDate ? ` · contratação prevista ${formatDate(p.trialHireDate)}` : ""}` : "—" },
+            ...(p.trialNote ? [{ label: "Observação do teste", value: p.trialNote }] : []),
             { label: "Recrutador", value: dash(p.recruiter?.name) },
             { label: "Currículo", value: p.resume ? <a href={`/api/files/${p.resume.id}`} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-medium hover:underline"><FilePdf size={15} /> {p.resume.fileName}</a> : "—" },
           ]} />

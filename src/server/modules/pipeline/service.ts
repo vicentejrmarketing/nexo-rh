@@ -65,7 +65,7 @@ export async function getBoard(actor: Actor, f: BoardFilters = {}) {
           orderBy: { lastMovedAt: s.kind === "OPEN" ? "asc" : "desc" },
           take: PER_COLUMN,
           select: {
-            id: true, status: true, appliedAt: true, lastMovedAt: true, hiredAt: true, source: true, recruiterId: true, salaryExpectation: true,
+            id: true, status: true, appliedAt: true, lastMovedAt: true, hiredAt: true, trialStartedAt: true, trialStatus: true, trialHireDate: true, trialNote: true, exp1Decision: true, exp2Decision: true, source: true, recruiterId: true, salaryExpectation: true,
             candidate: { select: { id: true, fullName: true, city: true, phoneE164: true, whatsappE164: true } },
             job: { select: { id: true, title: true, storeId: true, store: { select: { name: true } } } },
             recruiter: { select: { name: true } },
@@ -106,7 +106,7 @@ export async function boardFilterOptions(actor: Actor) {
  * Move a candidatura para outra etapa, registrando etapa anterior, nova etapa, data, usuário e observação.
  * Etapas finais encerram o processo (contratado, reprovado, desistente); voltar para uma etapa em andamento reabre.
  */
-export async function moveProcess(actor: Actor, processId: string, toStageKey: string, note?: string | null, ip?: string | null, hiredDate?: string | null) {
+export async function moveProcess(actor: Actor, processId: string, toStageKey: string, note?: string | null, ip?: string | null, hiredDate?: string | null, trialDate?: string | null) {
   authorize(actor, "pipeline.move");
   const p = await db.candidateJob.findFirst({
     where: { AND: [{ id: processId }, { job: visibleJobsWhere(actor) }, { candidate: { anonymizedAt: null } }] },
@@ -133,6 +133,13 @@ export async function moveProcess(actor: Actor, processId: string, toStageKey: s
       hiredAt = d.getTime() === today.getTime() ? now : d;
     }
   }
+  // Entrada em "Em teste": data de início do teste (informada ou hoje). Os dados do teste ficam guardados se sair e voltar.
+  let trial: { trialStartedAt?: Date; trialStatus?: "IN_TRIAL" } = {};
+  if (to.key === TRIAL_STAGE_KEY) {
+    const d = trialDate ? parseDateSP(trialDate) : startOfDaySP(now);
+    if (!d || d < addDays(startOfDaySP(now), -365) || d > addDays(startOfDaySP(now), 60)) throw new ValidationError({ trialStartedAt: ["Informe uma data de início do teste válida."] });
+    trial = { trialStartedAt: d, ...(p.trialStatus ? {} : { trialStatus: "IN_TRIAL" as const }) };
+  }
   await ensureDefaultRules();
   const assume = ROLES[actor.roleKey].ownRecordsOnly && p.recruiterId === null;
   return db.$transaction(async (tx) => {
@@ -141,6 +148,7 @@ export async function moveProcess(actor: Actor, processId: string, toStageKey: s
       data: {
         stageId: to.id, status, lastMovedAt: now,
         hiredAt,
+        ...trial,
         closedAt: status === "ACTIVE" ? null : now,
         ...(assume ? { recruiterId: actor.id } : {}),
       },
@@ -204,6 +212,47 @@ export async function updateStage(actor: Actor, id: string, raw: { name: string;
       actorId: actor.id, action: "stage.update", entityType: "RecruitmentStage", entityId: id,
       summary: `Atualizou a etapa ${before.name}${before.name !== name ? ` (agora ${name})` : ""}`,
       before: { name: before.name, stalledDays: before.stalledDays }, after: { name, stalledDays: days },
+    });
+  });
+}
+
+
+export const TRIAL_STAGE_KEY = "trial";
+
+export type TrialInput = { startedAt?: string; status?: string; hireDate?: string; note?: string };
+
+/** Dados do período de teste (etapa "Em teste"): início, situação, data de contratação prevista e observação. */
+export async function updateTrial(actor: Actor, processId: string, input: TrialInput, ip?: string | null) {
+  authorize(actor, "pipeline.move");
+  const p = await db.candidateJob.findFirst({
+    where: { AND: [{ id: processId }, { job: visibleJobsWhere(actor) }, { candidate: { anonymizedAt: null } }] },
+    include: { job: { select: { storeId: true } }, candidate: { select: { fullName: true } } },
+  });
+  if (!p) throw new NotFoundError("Processo não encontrado.");
+  if (!canMoveProcess(actor, p)) throw new ForbiddenError("Este candidato está sob responsabilidade de outro recrutador.");
+  const errors: Record<string, string[]> = {};
+  const today = startOfDaySP(new Date());
+  const startedAt = input.startedAt ? parseDateSP(input.startedAt) : null;
+  if (!startedAt || startedAt < addDays(today, -365) || startedAt > addDays(today, 60)) errors.startedAt = ["Informe a data de início do teste."];
+  const status = input.status as "IN_TRIAL" | "APPROVED" | "IN_ADMISSION";
+  if (!["IN_TRIAL", "APPROVED", "IN_ADMISSION"].includes(status)) errors.status = ["Escolha a situação."];
+  let hireDate: Date | null = null;
+  if (input.hireDate) {
+    hireDate = parseDateSP(input.hireDate);
+    if (!hireDate || hireDate < addDays(today, -365) || hireDate > addDays(today, 180)) errors.hireDate = ["Data de contratação inválida."];
+    else if (startedAt && hireDate < startedAt) errors.hireDate = ["A contratação não pode ser antes do início do teste."];
+  }
+  const note = input.note?.trim() || null;
+  if (note && note.length > 1000) errors.note = ["Observação muito longa (máx. 1.000 caracteres)."];
+  if (Object.keys(errors).length) throw new ValidationError(errors);
+  const after = { trialStartedAt: startedAt!, trialStatus: status, trialHireDate: hireDate, trialNote: note };
+  await db.$transaction(async (tx) => {
+    await tx.candidateJob.update({ where: { id: p.id }, data: after });
+    await audit(tx, {
+      actorId: actor.id, action: "application.trial", entityType: "CandidateJob", entityId: p.id, storeId: p.job.storeId, ipAddress: ip,
+      summary: `Atualizou o período de teste de ${p.candidate.fullName}`,
+      before: { trialStartedAt: p.trialStartedAt?.toISOString() ?? null, trialStatus: p.trialStatus, trialHireDate: p.trialHireDate?.toISOString() ?? null, trialNote: p.trialNote },
+      after: { ...after, trialStartedAt: after.trialStartedAt.toISOString(), trialHireDate: hireDate?.toISOString() ?? null },
     });
   });
 }

@@ -2,16 +2,17 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState, useTransition } from "react";
-import { ArrowsLeftRight, CalendarPlus, CalendarDots, Clock, HourglassMedium, Warning, WhatsappLogo, X } from "@phosphor-icons/react";
+import { ArrowsLeftRight, CalendarPlus, CalendarDots, Clock, Flask, HourglassMedium, PencilSimple, Warning, WhatsappLogo, X } from "@phosphor-icons/react";
 import { Alert, Button, Input, Textarea, cn } from "@/components/ui";
 import { errorText } from "@/lib/form";
 import { digitsOnly } from "@/lib/phone";
-import { moveProcessAction } from "@/app/(app)/funil/actions";
+import { moveProcessAction, updateTrialAction } from "@/app/(app)/funil/actions";
 
 export type BoardCard = {
   id: string; candidateId: string; candidateName: string; city: string | null; whatsapp: string | null; jobTitle: string; storeName: string;
   recruiter: string | null; idleDays: number; stalled: boolean; canMove: boolean; source: string; nextInterview: string | null; nextInterviewMode: string | null;
   experience: { label: string; detail: string; dueSoon: boolean } | null;
+  trial: { startedAt: string | null; status: "IN_TRIAL" | "APPROVED" | "IN_ADMISSION" | null; hireDate: string | null; note: string | null };
 };
 export type BoardColumn = { key: string; name: string; kind: string; total: number; cards: BoardCard[] };
 
@@ -164,11 +165,12 @@ function Card({
         )}
       </div>
       <p className="mt-0.5 truncate text-[12px] text-muted">{card.jobTitle} · {card.storeName}</p>
+      {stageKey === "trial" && <TrialBlock card={card} />}
       {card.experience && (
         <Link href={`/contratados/${card.id}`} draggable={false} title={`Contrato de experiência · ${card.experience.detail}`}
-          className={cn("mt-2 flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11.5px] font-semibold", card.experience.dueSoon ? "bg-warning-soft text-warning" : "bg-brand-soft text-ink")}>
-          <HourglassMedium size={13} weight="fill" /> {card.experience.label}
-          <span className="font-normal opacity-80">· {card.experience.detail}</span>
+          className={cn("mt-2 block rounded-lg px-2 py-1 text-[11.5px] leading-snug", card.experience.dueSoon ? "bg-warning-soft text-warning" : "bg-brand-soft text-ink")}>
+          <span className="flex items-center gap-1 font-semibold"><HourglassMedium size={13} weight="fill" /> {card.experience.label}</span>
+          <span className="block opacity-80">{card.experience.detail}</span>
         </Link>
       )}
       <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11.5px]">
@@ -212,7 +214,9 @@ function Card({
 
 function MoveDialog({ pending, fromName, toName, toKind, onClose, onDone }: { pending: Pending; fromName: string; toName: string; toKind: string; onClose: () => void; onDone: (ok: boolean, text: string) => void }) {
   const [note, setNote] = useState("");
-  const [hiredDate, setHiredDate] = useState(() => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date()));
+  const [hiredDate, setHiredDate] = useState(() => pending.card.trial.hireDate ?? todayKey());
+  const [trialDate, setTrialDate] = useState(() => todayKey());
+  const toTrial = pending.to === "trial";
   const [busy, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -225,7 +229,7 @@ function MoveDialog({ pending, fromName, toName, toKind, onClose, onDone }: { pe
   const finalStage = toKind !== "OPEN";
   const submit = () =>
     start(async () => {
-      const r = await moveProcessAction(pending.card.id, pending.to, note, toKind === "HIRED" ? hiredDate : null);
+      const r = await moveProcessAction(pending.card.id, pending.to, note, toKind === "HIRED" ? hiredDate : null, toTrial ? trialDate : null);
       if (r.ok) onDone(true, `${pending.card.candidateName} foi para ${toName}.`);
       else setError(errorText(r));
     });
@@ -243,6 +247,13 @@ function MoveDialog({ pending, fromName, toName, toKind, onClose, onDone }: { pe
           <p className="mt-3 rounded-lg bg-surface px-3 py-2 text-[12.5px] text-muted">
             {toKind === "HIRED" ? "O processo será concluído como contratação." : toKind === "REJECTED" ? "O processo será encerrado como reprovação." : "O processo será encerrado como desistência."} Dá para reabrir movendo de volta.
           </p>
+        )}
+        {toTrial && (
+          <div className="mt-4">
+            <label className="block text-[13px] font-medium" htmlFor="move-trial">Data de início do teste</label>
+            <Input id="move-trial" type="date" required value={trialDate} onChange={(e) => setTrialDate(e.target.value)} className="mt-1.5 w-48" />
+            <p className="mt-1 text-[12px] text-muted">Depois, no cartão, você completa a situação, a data de contratação e a observação.</p>
+          </div>
         )}
         {toKind === "HIRED" && (
           <div className="mt-4">
@@ -266,6 +277,93 @@ function MoveDialog({ pending, fromName, toName, toKind, onClose, onDone }: { pe
         <div className="mt-4 flex justify-end gap-2">
           <Button type="button" variant="ghost" onClick={onClose}>Cancelar</Button>
           <Button type="button" onClick={submit} disabled={busy}>{busy ? "Movendo…" : `Mover para ${toName}`}</Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const todayKey = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
+const brDay = (k: string | null) => (k ? k.split("-").reverse().join("/") : "—");
+const TRIAL_LABEL = { IN_TRIAL: "Em teste", APPROVED: "Aprovado", IN_ADMISSION: "Em admissão" } as const;
+const TRIAL_TONE = { IN_TRIAL: "bg-surface text-ink", APPROVED: "bg-success-soft text-success", IN_ADMISSION: "bg-brand-soft text-ink" } as const;
+
+/** Bloco "Em teste" no cartão: início, situação, contratação prevista e observação, com edição rápida. */
+function TrialBlock({ card }: { card: BoardCard }) {
+  const [open, setOpen] = useState(false);
+  const t = card.trial;
+  return (
+    <div className="mt-2 rounded-lg border border-line bg-surface/60 p-2 text-[11.5px]">
+      <div className="flex items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-1 font-semibold"><Flask size={13} weight="fill" /> Teste {t.startedAt ? `desde ${brDay(t.startedAt)}` : "sem data de início"}</span>
+        {card.canMove && (
+          <button type="button" onClick={() => setOpen(true)} className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-medium text-muted hover:bg-white hover:text-ink" draggable={false}>
+            <PencilSimple size={12} /> {t.startedAt ? "Editar" : "Preencher"}
+          </button>
+        )}
+      </div>
+      <div className="mt-1 flex flex-wrap items-center gap-1.5">
+        {t.status && <span className={cn("rounded-full px-2 py-0.5 font-semibold", TRIAL_TONE[t.status])}>{TRIAL_LABEL[t.status]}</span>}
+        {t.hireDate && <span className="text-muted">Contratação: {brDay(t.hireDate)}</span>}
+      </div>
+      {t.note && <p className="mt-1 line-clamp-2 text-muted" title={t.note}>{t.note}</p>}
+      {open && <TrialDialog card={card} onClose={() => setOpen(false)} />}
+    </div>
+  );
+}
+
+function TrialDialog({ card, onClose }: { card: BoardCard; onClose: () => void }) {
+  const t = card.trial;
+  const [startedAt, setStartedAt] = useState(t.startedAt ?? todayKey());
+  const [status, setStatus] = useState<string>(t.status ?? "IN_TRIAL");
+  const [hireDate, setHireDate] = useState(t.hireDate ?? "");
+  const [note, setNote] = useState(t.note ?? "");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, start] = useTransition();
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, [onClose]);
+  const save = () =>
+    start(async () => {
+      const r = await updateTrialAction(card.id, { startedAt, status, hireDate, note });
+      if (r.ok) onClose();
+      else setError(errorText(r));
+    });
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-ink/50 p-4 sm:items-center" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div role="dialog" aria-modal="true" aria-labelledby="trial-title" className="w-full max-w-md rounded-2xl bg-white p-5 text-[14px] shadow-2xl">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h2 id="trial-title" className="text-[17px] font-bold">Período de teste</h2>
+            <p className="mt-0.5 text-[13.5px] text-muted">{card.candidateName} · {card.jobTitle} · {card.storeName}</p>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Fechar" className="rounded-md p-1 text-muted hover:bg-surface"><X size={18} /></button>
+        </div>
+        <div className="mt-4 grid grid-cols-2 gap-3">
+          <label className="flex flex-col gap-1.5 text-[13px] font-medium">Data de início
+            <Input type="date" required value={startedAt} onChange={(e) => setStartedAt(e.target.value)} />
+          </label>
+          <label className="flex flex-col gap-1.5 text-[13px] font-medium">Situação
+            <select value={status} onChange={(e) => setStatus(e.target.value)} className="h-10 rounded-lg border border-line bg-white px-3 text-[14px]">
+              <option value="IN_TRIAL">Em teste</option>
+              <option value="APPROVED">Aprovado</option>
+              <option value="IN_ADMISSION">Em admissão</option>
+            </select>
+          </label>
+          <label className="col-span-2 flex flex-col gap-1.5 text-[13px] font-medium">Data de contratação (prevista)
+            <Input type="date" value={hireDate} onChange={(e) => setHireDate(e.target.value)} className="w-48" />
+            <span className="text-[12px] font-normal text-muted">Ao mover para Contratados, esta data já vem preenchida.</span>
+          </label>
+          <label className="col-span-2 flex flex-col gap-1.5 text-[13px] font-medium">Observação
+            <Textarea value={note} maxLength={1000} onChange={(e) => setNote(e.target.value)} placeholder="Ex.: bom atendimento, falta treinar o caixa" className="min-h-20" />
+          </label>
+        </div>
+        {error && <div className="mt-3"><Alert>{error}</Alert></div>}
+        <div className="mt-4 flex justify-end gap-2">
+          <Button type="button" variant="ghost" onClick={onClose}>Cancelar</Button>
+          <Button type="button" onClick={save} disabled={busy}>{busy ? "Salvando…" : "Salvar"}</Button>
         </div>
       </div>
     </div>

@@ -10,11 +10,15 @@ import { can } from "@/server/authz/authorize";
 import { ROLES } from "@/server/authz/catalog";
 import { boardFilterOptions, getBoard } from "@/server/modules/pipeline/service";
 
-import { daysText, experienceOf } from "@/lib/experience";
+import { daysText, experienceOf, type Decisions } from "@/lib/experience";
+import { dayKey } from "@/lib/period";
 import { formatDate } from "@/lib/format";
 
-function experienceInfo(hiredAt: Date) {
-  const e = experienceOf(hiredAt);
+function experienceInfo(hiredAt: Date, d: Decisions) {
+  const e = experienceOf(hiredAt, new Date(), d);
+  if (e.phase === "effective") return { label: "Efetivado", detail: "experiência encerrada", dueSoon: false };
+  if (e.phase === "terminated") return { label: "Desligado", detail: "experiência encerrada", dueSoon: false };
+  if (e.pending) return { label: `Decidir o ${e.pending}º período`, detail: "período terminou sem decisão", dueSoon: true };
   if (e.phase === "finished") return { label: "Experiência concluída", detail: `90 dias em ${formatDate(e.secondEnd)}`, dueSoon: false };
   if (e.phase === "not_started") return { label: `Começa em ${formatDate(e.start)}`, detail: `1º período até ${formatDate(e.firstEnd)}`, dueSoon: false };
   return { label: `${e.phase === "first" ? "1º período" : "2º período"} · ${daysText(e.daysLeft!)}`, detail: `termina em ${formatDate(e.currentEnd!)}`, dueSoon: e.dueSoon };
@@ -48,7 +52,8 @@ async function Content({ searchParams }: { searchParams: PageProps<"/funil">["se
     cards: c.cards.map((x) => ({
       id: x.id, candidateId: x.candidate.id, candidateName: x.candidate.fullName, city: x.candidate.city, whatsapp: x.candidate.whatsappE164 ?? x.candidate.phoneE164,
       jobTitle: x.job.title, storeName: x.job.store.name, recruiter: x.recruiter?.name ?? null, idleDays: x.idleDays, stalled: x.stalled, canMove: x.canMove,
-      source: x.source, experience: x.status === "HIRED" && x.hiredAt ? experienceInfo(x.hiredAt) : null, nextInterview: x.nextInterview?.scheduledAt.toISOString() ?? null, nextInterviewMode: x.nextInterview?.mode ?? null,
+      source: x.source, experience: x.status === "HIRED" && x.hiredAt ? experienceInfo(x.hiredAt, x) : null,
+      trial: { startedAt: x.trialStartedAt ? dayKey(x.trialStartedAt) : null, status: x.trialStatus, hireDate: x.trialHireDate ? dayKey(x.trialHireDate) : null, note: x.trialNote }, nextInterview: x.nextInterview?.scheduledAt.toISOString() ?? null, nextInterviewMode: x.nextInterview?.mode ?? null,
     })),
   }));
   const filtered = Boolean(f.storeId || f.jobId || f.q || f.days || f.stalled || recruiterParam);

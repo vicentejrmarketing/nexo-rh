@@ -1,7 +1,7 @@
 import "server-only";
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
-import type { AdmissionDocKind, AdmissionStatus, Prisma } from "@/generated/prisma/client";
+import type { AdmissionDocKind, AdmissionStatus, ExperienceDecision, Prisma } from "@/generated/prisma/client";
 import { db } from "@/server/db/client";
 import { audit } from "@/server/audit/log";
 import { authorize, type Actor } from "@/server/authz/authorize";
@@ -67,7 +67,13 @@ export function experienceDueWhere(now: Date): Prisma.CandidateJobWhereInput {
   const today = startOfDaySP(now);
   // Término = contratação + (dias − 1). Vence entre hoje e hoje+7 ⇔ contratação entre hoje−(dias−1) e hoje−(dias−1)+7.
   const range = (days: number) => ({ gte: addDays(today, -(days - 1)), lt: addDays(today, -(days - 1) + ALERT_DAYS_BEFORE + 1) });
-  return { OR: [{ hiredAt: range(FIRST_PERIOD_DAYS) }, { hiredAt: range(TOTAL_DAYS) }] };
+  // Período com decisão já registrada (ou experiência encerrada) não conta.
+  return {
+    OR: [
+      { hiredAt: range(FIRST_PERIOD_DAYS), exp1Decision: null },
+      { hiredAt: range(TOTAL_DAYS), exp2Decision: null, OR: [{ exp1Decision: null }, { exp1Decision: "EXTENDED" }] },
+    ],
+  };
 }
 const PAGE = 30;
 
@@ -97,7 +103,7 @@ export async function listHires(actor: Actor, f: HireFilters = {}) {
       skip: (page - 1) * PAGE,
       take: PAGE,
       select: {
-        id: true, hiredAt: true,
+        id: true, hiredAt: true, exp1Decision: true, exp2Decision: true,
         candidate: { select: { id: true, fullName: true, cpf: true, phoneE164: true, whatsappE164: true } },
         job: { select: { id: true, title: true, store: { select: { id: true, name: true } } } },
         recruiter: { select: { name: true } },
@@ -639,3 +645,58 @@ export async function logFolderDownload(actor: Actor, processId: string, fullNam
     summary: `Baixou a pasta de documentos de ${fullName} (${count} arquivo(s))`,
   });
 }
+
+
+// ───────── Decisão de cada período do contrato de experiência ─────────
+
+const DECISIONS: ExperienceDecision[] = ["EXTENDED", "EFFECTIVE", "TERMINATED"];
+
+/** Registra a decisão do 1º período (prorrogar, efetivar ou desligar) ou do 2º (efetivar ou desligar). Não altera o processo seletivo. */
+export async function decideExperience(actor: Actor, processId: string, period: 1 | 2, decision: string, note: string | null, ip?: string | null) {
+  const p = await loadHire(actor, processId);
+  assertCanManage(actor, p);
+  if (!p.hiredAt) throw new ValidationError({ decision: ["Registre a data de contratação antes."] });
+  if (!DECISIONS.includes(decision as ExperienceDecision)) throw new ValidationError({ decision: ["Escolha uma decisão."] });
+  const text = note?.trim() || null;
+  if (text && text.length > 1000) throw new ValidationError({ note: ["Observação muito longa (máx. 1.000 caracteres)."] });
+  if (decision === "TERMINATED" && !text) throw new ValidationError({ note: ["Informe o motivo do desligamento."] });
+  if (period === 1 && p.exp1Decision) throw new ValidationError({ decision: ["A decisão do 1º período já foi registrada."] });
+  if (period === 2) {
+    if (p.exp1Decision !== "EXTENDED") throw new ValidationError({ decision: ["O 2º período só existe quando o 1º é prorrogado."] });
+    if (decision === "EXTENDED") throw new ValidationError({ decision: ["No fim dos 90 dias, a decisão é efetivar ou desligar."] });
+    if (p.exp2Decision) throw new ValidationError({ decision: ["A decisão do 2º período já foi registrada."] });
+  }
+  const now = new Date();
+  const data = period === 1
+    ? { exp1Decision: decision as ExperienceDecision, exp1DecidedAt: now, exp1Note: text }
+    : { exp2Decision: decision as ExperienceDecision, exp2DecidedAt: now, exp2Note: text };
+  await db.$transaction(async (tx) => {
+    await tx.candidateJob.update({ where: { id: p.id }, data });
+    await audit(tx, {
+      actorId: actor.id, action: "experience.decision", entityType: "CandidateJob", entityId: p.id, ipAddress: ip,
+      summary: `${period}º período de experiência de ${p.candidate.fullName}: ${EXPERIENCE_DECISION_LABEL[decision as ExperienceDecision]}`,
+      after: { period, decision, ...(text ? { note: text } : {}) },
+    });
+  });
+}
+
+/** Desfaz a última decisão registrada (para corrigir um engano). */
+export async function undoExperienceDecision(actor: Actor, processId: string, ip?: string | null) {
+  const p = await loadHire(actor, processId);
+  assertCanManage(actor, p);
+  const period = p.exp2Decision ? 2 : p.exp1Decision ? 1 : null;
+  if (!period) throw new ValidationError({ decision: ["Não há decisão para desfazer."] });
+  const before = period === 2 ? { decision: p.exp2Decision, note: p.exp2Note } : { decision: p.exp1Decision, note: p.exp1Note };
+  await db.$transaction(async (tx) => {
+    await tx.candidateJob.update({
+      where: { id: p.id },
+      data: period === 2 ? { exp2Decision: null, exp2DecidedAt: null, exp2Note: null } : { exp1Decision: null, exp1DecidedAt: null, exp1Note: null },
+    });
+    await audit(tx, {
+      actorId: actor.id, action: "experience.decision_undo", entityType: "CandidateJob", entityId: p.id, ipAddress: ip,
+      summary: `Desfez a decisão do ${period}º período de experiência de ${p.candidate.fullName}`, before: { period, ...before },
+    });
+  });
+}
+
+export const EXPERIENCE_DECISION_LABEL: Record<ExperienceDecision, string> = { EXTENDED: "Prorrogado para o 2º período", EFFECTIVE: "Efetivado", TERMINATED: "Desligado" };

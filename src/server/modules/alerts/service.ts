@@ -87,12 +87,12 @@ async function experienceAlerts(actor: Actor, now: Date) {
   const own = ROLES[actor.roleKey].ownRecordsOnly;
   const due = await db.candidateJob.findMany({
     where: { AND: [hiresWhere(actor), experienceDueWhere(now), own ? { recruiterId: actor.id } : {}] },
-    select: { id: true, hiredAt: true, candidate: { select: { fullName: true } }, job: { select: { title: true, store: { select: { name: true } } } } },
+    select: { id: true, hiredAt: true, exp1Decision: true, exp2Decision: true, candidate: { select: { fullName: true } }, job: { select: { title: true, store: { select: { name: true } } } } },
     take: 50,
   });
   const data = due.flatMap((p) => {
     if (!p.hiredAt) return [];
-    const e = experienceOf(p.hiredAt, now);
+    const e = experienceOf(p.hiredAt, now, p);
     if (!e.dueSoon || !e.currentEnd || e.daysLeft === null) return [];
     const first = e.phase === "first";
     return [{
