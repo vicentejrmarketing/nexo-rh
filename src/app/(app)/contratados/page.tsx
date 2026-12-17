@@ -1,11 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
-import { IdentificationCard, MagnifyingGlass } from "@phosphor-icons/react/ssr";
+import { HourglassMedium, IdentificationCard, MagnifyingGlass } from "@phosphor-icons/react/ssr";
 import { Badge, Card, EmptyState, Input, PageHeader, PageSkeleton, Select, buttonClass, cn } from "@/components/ui";
 import { Pagination } from "@/components/ui/pagination";
 import { NoPermission } from "@/components/layout/states";
 import { AdmissionBadge } from "@/components/admission/status";
+import { ExperienceBadge } from "@/components/admission/experience";
+import { HiresTabs } from "@/components/admission/tabs";
 import { requirePageActor } from "@/server/auth/current-user";
 import { can } from "@/server/authz/authorize";
 import { ADMISSION_STATUS_LABEL, listHires } from "@/server/modules/admission/service";
@@ -28,9 +30,9 @@ async function Content({ searchParams }: { searchParams: PageProps<"/contratados
   const actor = await requirePageActor();
   if (!can(actor, "admission.view")) return <NoPermission />;
   const sp = await searchParams;
-  const params = { q: one(sp.q), loja: one(sp.loja), situacao: one(sp.situacao) };
+  const params = { q: one(sp.q), loja: one(sp.loja), situacao: one(sp.situacao), experiencia: one(sp.experiencia) === "vencendo" ? "vencendo" : undefined };
   const [res, opts] = await Promise.all([
-    listHires(actor, { q: params.q, storeId: params.loja, status: params.situacao, page: Number(one(sp.pagina)) || 1 }),
+    listHires(actor, { q: params.q, storeId: params.loja, status: params.situacao, experiencia: params.experiencia, page: Number(one(sp.pagina)) || 1 }),
     candidateFilterOptions(actor),
   ]);
   const filtered = Object.values(params).some(Boolean);
@@ -42,14 +44,15 @@ async function Content({ searchParams }: { searchParams: PageProps<"/contratados
     { key: "CHANGES_REQUESTED", label: ADMISSION_STATUS_LABEL.CHANGES_REQUESTED, n: res.summary.CHANGES_REQUESTED },
     { key: "COMPLETED", label: ADMISSION_STATUS_LABEL.COMPLETED, n: res.summary.COMPLETED },
   ];
-  const chipHref = (k: string) => {
-    const q = new URLSearchParams(Object.entries({ ...params, situacao: k }).filter(([, v]) => v) as [string, string][]);
+  const chipHref = (k: string, exp = params.experiencia) => {
+    const q = new URLSearchParams(Object.entries({ ...params, situacao: k, experiencia: exp }).filter(([, v]) => v) as [string, string][]);
     return `/contratados${q.size ? `?${q}` : ""}`;
   };
 
   return (
     <>
-      <PageHeader title="Contratados" description="Candidatos com status Contratado e a documentação de admissão de cada um." />
+      <PageHeader title="Contratados" description="Candidatos com status Contratado, o contrato de experiência e a documentação de admissão de cada um." />
+      <HiresTabs active="lista" />
       <nav className="mb-4 flex flex-wrap gap-2" aria-label="Situação da documentação">
         {chips.map((c) => {
           const active = (params.situacao ?? "") === c.key;
@@ -61,10 +64,16 @@ async function Content({ searchParams }: { searchParams: PageProps<"/contratados
             </Link>
           );
         })}
+        <Link href={chipHref(params.situacao ?? "", params.experiencia ? undefined : "vencendo")} aria-current={params.experiencia ? "page" : undefined}
+          className={cn("inline-flex h-9 items-center gap-2 rounded-full border px-3.5 text-[13.5px] font-medium", params.experiencia ? "border-warning bg-warning text-white" : "border-warning/50 bg-warning-soft text-warning hover:border-warning")}>
+          <HourglassMedium size={15} /> Experiência vencendo em 7 dias
+          <span className={cn("tabular rounded-full px-1.5 text-[12px]", params.experiencia ? "bg-white text-warning" : "bg-white/70")}>{res.dueSoon}</span>
+        </Link>
       </nav>
       <Card className="min-w-0">
         <form className="flex flex-wrap gap-3 border-b border-line p-4" role="search" action="/contratados">
           {params.situacao && <input type="hidden" name="situacao" value={params.situacao} />}
+          {params.experiencia && <input type="hidden" name="experiencia" value={params.experiencia} />}
           <div className="relative min-w-[220px] flex-[2]">
             <MagnifyingGlass size={17} className="pointer-events-none absolute top-3 left-3 text-muted" />
             <Input name="q" defaultValue={params.q} placeholder="Nome ou CPF" aria-label="Buscar contratado" className="pl-9" />
@@ -85,12 +94,13 @@ async function Content({ searchParams }: { searchParams: PageProps<"/contratados
         ) : (
           <>
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[760px] text-left text-sm">
+              <table className="w-full min-w-[900px] text-left text-sm">
                 <thead className="border-b border-line text-[12px] tracking-wide text-muted uppercase">
                   <tr>
                     <th className="px-5 py-3 font-medium">Contratado</th>
                     <th className="px-3 py-3 font-medium">Vaga e loja</th>
                     <th className="px-3 py-3 font-medium">Contratado em</th>
+                    <th className="px-3 py-3 font-medium">Experiência</th>
                     <th className="px-3 py-3 font-medium">Documentação</th>
                   </tr>
                 </thead>
@@ -103,6 +113,7 @@ async function Content({ searchParams }: { searchParams: PageProps<"/contratados
                       </td>
                       <td className="px-3 py-3">{r.job.title}<p className="text-[12.5px] text-muted">{r.job.store.name}</p></td>
                       <td className="px-3 py-3 tabular">{r.hiredAt ? formatDate(r.hiredAt) : "—"}</td>
+                      <td className="px-3 py-3"><ExperienceBadge hiredAt={r.hiredAt} /></td>
                       <td className="px-3 py-3">
                         <AdmissionBadge status={r.admission?.status ?? null} />
                         {r.admission?.status === "PENDING" && r.admission.tokenExpiresAt && r.admission.tokenExpiresAt < new Date() && <Badge tone="danger" className="ml-1">Link vencido</Badge>}

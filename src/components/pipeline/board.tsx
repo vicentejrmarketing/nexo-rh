@@ -2,8 +2,8 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState, useTransition } from "react";
-import { ArrowsLeftRight, CalendarPlus, CalendarDots, Clock, Warning, WhatsappLogo, X } from "@phosphor-icons/react";
-import { Alert, Button, Textarea, cn } from "@/components/ui";
+import { ArrowsLeftRight, CalendarPlus, CalendarDots, Clock, HourglassMedium, Warning, WhatsappLogo, X } from "@phosphor-icons/react";
+import { Alert, Button, Input, Textarea, cn } from "@/components/ui";
 import { errorText } from "@/lib/form";
 import { digitsOnly } from "@/lib/phone";
 import { moveProcessAction } from "@/app/(app)/funil/actions";
@@ -11,6 +11,7 @@ import { moveProcessAction } from "@/app/(app)/funil/actions";
 export type BoardCard = {
   id: string; candidateId: string; candidateName: string; city: string | null; whatsapp: string | null; jobTitle: string; storeName: string;
   recruiter: string | null; idleDays: number; stalled: boolean; canMove: boolean; source: string; nextInterview: string | null; nextInterviewMode: string | null;
+  experience: { label: string; detail: string; dueSoon: boolean } | null;
 };
 export type BoardColumn = { key: string; name: string; kind: string; total: number; cards: BoardCard[] };
 
@@ -163,6 +164,13 @@ function Card({
         )}
       </div>
       <p className="mt-0.5 truncate text-[12px] text-muted">{card.jobTitle} · {card.storeName}</p>
+      {card.experience && (
+        <Link href={`/contratados/${card.id}`} draggable={false} title={`Contrato de experiência · ${card.experience.detail}`}
+          className={cn("mt-2 flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11.5px] font-semibold", card.experience.dueSoon ? "bg-warning-soft text-warning" : "bg-brand-soft text-ink")}>
+          <HourglassMedium size={13} weight="fill" /> {card.experience.label}
+          <span className="font-normal opacity-80">· {card.experience.detail}</span>
+        </Link>
+      )}
       <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11.5px]">
         {card.stalled ? (
           <span className="inline-flex items-center gap-1 rounded-full bg-warning-soft px-2 py-0.5 font-semibold text-warning"><Warning size={12} weight="fill" /> Parado há {card.idleDays} d</span>
@@ -204,6 +212,7 @@ function Card({
 
 function MoveDialog({ pending, fromName, toName, toKind, onClose, onDone }: { pending: Pending; fromName: string; toName: string; toKind: string; onClose: () => void; onDone: (ok: boolean, text: string) => void }) {
   const [note, setNote] = useState("");
+  const [hiredDate, setHiredDate] = useState(() => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date()));
   const [busy, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -216,7 +225,7 @@ function MoveDialog({ pending, fromName, toName, toKind, onClose, onDone }: { pe
   const finalStage = toKind !== "OPEN";
   const submit = () =>
     start(async () => {
-      const r = await moveProcessAction(pending.card.id, pending.to, note);
+      const r = await moveProcessAction(pending.card.id, pending.to, note, toKind === "HIRED" ? hiredDate : null);
       if (r.ok) onDone(true, `${pending.card.candidateName} foi para ${toName}.`);
       else setError(errorText(r));
     });
@@ -234,6 +243,13 @@ function MoveDialog({ pending, fromName, toName, toKind, onClose, onDone }: { pe
           <p className="mt-3 rounded-lg bg-surface px-3 py-2 text-[12.5px] text-muted">
             {toKind === "HIRED" ? "O processo será concluído como contratação." : toKind === "REJECTED" ? "O processo será encerrado como reprovação." : "O processo será encerrado como desistência."} Dá para reabrir movendo de volta.
           </p>
+        )}
+        {toKind === "HIRED" && (
+          <div className="mt-4">
+            <label className="block text-[13px] font-medium" htmlFor="move-hired">Data de contratação</label>
+            <Input id="move-hired" type="date" required value={hiredDate} onChange={(e) => setHiredDate(e.target.value)} className="mt-1.5 w-48" />
+            <p className="mt-1 text-[12px] text-muted">Início do contrato de experiência: 1º período de 30 dias e 2º até completar 90 dias.</p>
+          </div>
         )}
         <label className="mt-4 block text-[13px] font-medium" htmlFor="move-note">Observação da movimentação {finalStage ? "(recomendada)" : "(opcional)"}</label>
         <Textarea

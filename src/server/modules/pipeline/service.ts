@@ -1,4 +1,5 @@
 import "server-only";
+import { addDays, parseDateSP, startOfDaySP } from "@/lib/period";
 import { ensureDefaultRules, onStageEntered } from "@/server/modules/automations/service";
 import type { Prisma, ProcessStatus, StageKind } from "@/generated/prisma/client";
 import { db } from "@/server/db/client";
@@ -8,7 +9,6 @@ import { ROLES, roleKeyIn } from "@/server/authz/catalog";
 import { visibleJobsWhere } from "@/server/authz/scopes";
 import { ForbiddenError, NotFoundError, ValidationError } from "@/server/errors";
 import { getCompanySettings } from "@/server/modules/settings/service";
-import { addDays } from "@/lib/period";
 
 // Funil de recrutamento: cada cartão é uma candidatura (candidato × vaga).
 // Quem vê: processos das vagas das lojas do usuário. Quem move: pipeline.move e,
@@ -65,7 +65,7 @@ export async function getBoard(actor: Actor, f: BoardFilters = {}) {
           orderBy: { lastMovedAt: s.kind === "OPEN" ? "asc" : "desc" },
           take: PER_COLUMN,
           select: {
-            id: true, status: true, appliedAt: true, lastMovedAt: true, source: true, recruiterId: true, salaryExpectation: true,
+            id: true, status: true, appliedAt: true, lastMovedAt: true, hiredAt: true, source: true, recruiterId: true, salaryExpectation: true,
             candidate: { select: { id: true, fullName: true, city: true, phoneE164: true, whatsappE164: true } },
             job: { select: { id: true, title: true, storeId: true, store: { select: { name: true } } } },
             recruiter: { select: { name: true } },
@@ -106,7 +106,7 @@ export async function boardFilterOptions(actor: Actor) {
  * Move a candidatura para outra etapa, registrando etapa anterior, nova etapa, data, usuário e observação.
  * Etapas finais encerram o processo (contratado, reprovado, desistente); voltar para uma etapa em andamento reabre.
  */
-export async function moveProcess(actor: Actor, processId: string, toStageKey: string, note?: string | null, ip?: string | null) {
+export async function moveProcess(actor: Actor, processId: string, toStageKey: string, note?: string | null, ip?: string | null, hiredDate?: string | null) {
   authorize(actor, "pipeline.move");
   const p = await db.candidateJob.findFirst({
     where: { AND: [{ id: processId }, { job: visibleJobsWhere(actor) }, { candidate: { anonymizedAt: null } }] },
@@ -122,6 +122,17 @@ export async function moveProcess(actor: Actor, processId: string, toStageKey: s
 
   const status = statusForKind(to.kind);
   const now = new Date();
+  // Data de contratação (início do contrato de experiência): informada no funil ou hoje.
+  let hiredAt: Date | null = null;
+  if (status === "HIRED") {
+    hiredAt = now;
+    if (hiredDate) {
+      const d = parseDateSP(hiredDate);
+      const today = startOfDaySP(now);
+      if (!d || d < addDays(today, -3 * 365) || d > addDays(today, 90)) throw new ValidationError({ hiredAt: ["Informe uma data de contratação válida (até 3 anos atrás ou 90 dias à frente)."] });
+      hiredAt = d.getTime() === today.getTime() ? now : d;
+    }
+  }
   await ensureDefaultRules();
   const assume = ROLES[actor.roleKey].ownRecordsOnly && p.recruiterId === null;
   return db.$transaction(async (tx) => {
@@ -129,7 +140,7 @@ export async function moveProcess(actor: Actor, processId: string, toStageKey: s
       where: { id: p.id },
       data: {
         stageId: to.id, status, lastMovedAt: now,
-        hiredAt: status === "HIRED" ? now : null,
+        hiredAt,
         closedAt: status === "ACTIVE" ? null : now,
         ...(assume ? { recruiterId: actor.id } : {}),
       },

@@ -11,7 +11,8 @@ import { AppError, ForbiddenError, NotFoundError, ValidationError } from "@/serv
 import { fieldErrorsOf } from "@/server/modules/users/schemas";
 import { sha256, storage } from "@/server/storage";
 import { cpfDigits, isValidCpf } from "@/lib/cpf";
-import { addDays } from "@/lib/period";
+import { addDays, parseDateSP, startOfDaySP } from "@/lib/period";
+import { ALERT_DAYS_BEFORE, FIRST_PERIOD_DAYS, TOTAL_DAYS } from "@/lib/experience";
 
 // ───────── Catálogo de documentos ─────────
 
@@ -55,11 +56,19 @@ export const admissionPath = (nonce: string) => `/admissao/${tokenFromNonce(nonc
 
 const ownOnly = (actor: Actor) => ROLES[actor.roleKey].ownRecordsOnly;
 
-function hiresWhere(actor: Actor): Prisma.CandidateJobWhereInput {
+export function hiresWhere(actor: Actor): Prisma.CandidateJobWhereInput {
   return { status: "HIRED", candidate: { anonymizedAt: null }, job: visibleJobsWhere(actor) };
 }
 
-export type HireFilters = { q?: string; storeId?: string; status?: string; page?: number };
+export type HireFilters = { q?: string; storeId?: string; status?: string; experiencia?: string; page?: number };
+
+/** Contratados cujo período de experiência atual termina nos próximos 7 dias (1º ou 2º período). */
+export function experienceDueWhere(now: Date): Prisma.CandidateJobWhereInput {
+  const today = startOfDaySP(now);
+  // Término = contratação + (dias − 1). Vence entre hoje e hoje+7 ⇔ contratação entre hoje−(dias−1) e hoje−(dias−1)+7.
+  const range = (days: number) => ({ gte: addDays(today, -(days - 1)), lt: addDays(today, -(days - 1) + ALERT_DAYS_BEFORE + 1) });
+  return { OR: [{ hiredAt: range(FIRST_PERIOD_DAYS) }, { hiredAt: range(TOTAL_DAYS) }] };
+}
 const PAGE = 30;
 
 export async function listHires(actor: Actor, f: HireFilters = {}) {
@@ -75,11 +84,12 @@ export async function listHires(actor: Actor, f: HireFilters = {}) {
     );
   }
   if (f.storeId) and.push({ job: { storeId: f.storeId } });
+  if (f.experiencia === "vencendo") and.push(experienceDueWhere(new Date()));
   if (f.status === "NOT_SENT") and.push({ admission: null });
   else if (f.status && f.status in ADMISSION_STATUS_LABEL) and.push({ admission: { status: f.status as AdmissionStatus } });
   const where = { AND: and };
   const page = Math.max(1, f.page ?? 1);
-  const [total, rows, counts] = await Promise.all([
+  const [total, rows, counts, dueSoon] = await Promise.all([
     db.candidateJob.count({ where }),
     db.candidateJob.findMany({
       where,
@@ -95,10 +105,11 @@ export async function listHires(actor: Actor, f: HireFilters = {}) {
       },
     }),
     db.candidateJob.findMany({ where: hiresWhere(actor), select: { admission: { select: { status: true } } } }),
+    db.candidateJob.count({ where: { AND: [hiresWhere(actor), experienceDueWhere(new Date())] } }),
   ]);
   const summary = { total: counts.length, NOT_SENT: 0, PENDING: 0, SUBMITTED: 0, CHANGES_REQUESTED: 0, COMPLETED: 0 };
   for (const c of counts) summary[c.admission?.status ?? "NOT_SENT"]++;
-  return { rows, total, page, pages: Math.max(1, Math.ceil(total / PAGE)), summary };
+  return { rows, total, page, pages: Math.max(1, Math.ceil(total / PAGE)), summary, dueSoon };
 }
 
 async function loadHire(actor: Actor, processId: string) {
@@ -550,4 +561,81 @@ export async function saveAdmissionData(token: string, session: string | undefin
     for (const f of replaced) await storage()?.remove(f.storageKey).catch(() => {});
   }
   return { submitted: true };
+}
+
+
+// ───────── Data de contratação e pasta do colaborador ─────────
+
+/** Ajusta a data de contratação (base do contrato de experiência de 30 + 60 dias). */
+export async function updateHireDate(actor: Actor, processId: string, date: string, ip?: string | null) {
+  const p = await loadHire(actor, processId);
+  assertCanManage(actor, p);
+  const d = parseDateSP(date);
+  const today = startOfDaySP(new Date());
+  if (!d) throw new ValidationError({ hiredAt: ["Informe uma data válida."] });
+  if (d < addDays(today, -3 * 365) || d > addDays(today, 90)) throw new ValidationError({ hiredAt: ["Use uma data entre 3 anos atrás e 90 dias à frente."] });
+  await db.$transaction(async (tx) => {
+    await tx.candidateJob.update({ where: { id: p.id }, data: { hiredAt: d } });
+    await audit(tx, {
+      actorId: actor.id, action: "hire.date", entityType: "CandidateJob", entityId: p.id, ipAddress: ip,
+      summary: `Alterou a data de contratação de ${p.candidate.fullName}`,
+      before: { hiredAt: p.hiredAt?.toISOString() ?? null }, after: { hiredAt: d.toISOString() },
+    });
+  });
+}
+
+/** Documentos aprovados do contratado, organizados por tipo (a "pasta do colaborador"). */
+export async function hireFolder(actor: Actor, processId: string) {
+  authorize(actor, "admission.view");
+  const p = await db.candidateJob.findFirst({
+    where: { AND: [{ id: processId }, hiresWhere(actor)] },
+    select: {
+      id: true, candidate: { select: { fullName: true, cpf: true } },
+      admission: { select: { files: { where: { status: "APPROVED" }, orderBy: { createdAt: "asc" }, select: { id: true, kind: true, fileName: true, mimeType: true, sizeBytes: true, storageKey: true, reviewedAt: true } } } },
+    },
+  });
+  if (!p) throw new NotFoundError("Contratado não encontrado.");
+  const files = p.admission?.files ?? [];
+  const groups = DOC_KINDS.map((k) => ({ kind: k, label: DOC_INFO[k].label, required: DOC_INFO[k].required, files: files.filter((f) => f.kind === k) }));
+  const missing = groups.filter((g) => g.required && !g.files.length).map((g) => g.label);
+  return { process: p, groups, files, complete: missing.length === 0, missing };
+}
+
+/** Lista de pastas: quantos tipos obrigatórios já têm documento aprovado. */
+export async function listFolders(actor: Actor, f: { q?: string; page?: number; situacao?: string } = {}) {
+  authorize(actor, "admission.view");
+  const and: Prisma.CandidateJobWhereInput[] = [hiresWhere(actor)];
+  if (f.q?.trim()) and.push({ candidate: { fullName: { contains: f.q.trim(), mode: "insensitive" } } });
+  const rows = await db.candidateJob.findMany({
+    where: { AND: and },
+    orderBy: [{ hiredAt: "desc" }, { id: "asc" }],
+    take: 500,
+    select: {
+      id: true, hiredAt: true,
+      candidate: { select: { fullName: true } },
+      job: { select: { title: true, store: { select: { name: true } } } },
+      admission: { select: { status: true, files: { select: { kind: true, status: true, sizeBytes: true } } } },
+    },
+  });
+  const required = DOC_KINDS.filter((k) => DOC_INFO[k].required);
+  const all = rows.map((r) => {
+    const approved = (r.admission?.files ?? []).filter((x) => x.status === "APPROVED");
+    const pending = (r.admission?.files ?? []).filter((x) => x.status === "PENDING").length;
+    const done = required.filter((k) => approved.some((x) => x.kind === k)).length;
+    return { ...r, approvedCount: approved.length, pending, done, requiredCount: required.length, complete: done === required.length, bytes: approved.reduce((s, x) => s + x.sizeBytes, 0) };
+  });
+  const filtered = f.situacao === "completas" ? all.filter((r) => r.complete) : f.situacao === "incompletas" ? all.filter((r) => !r.complete) : all;
+  const page = Math.max(1, f.page ?? 1);
+  return {
+    rows: filtered.slice((page - 1) * PAGE, page * PAGE), total: filtered.length, page, pages: Math.max(1, Math.ceil(filtered.length / PAGE)),
+    counts: { all: all.length, complete: all.filter((r) => r.complete).length, incomplete: all.filter((r) => !r.complete).length },
+  };
+}
+
+/** Registra o download da pasta (cada download fica na auditoria). */
+export async function logFolderDownload(actor: Actor, processId: string, fullName: string, count: number, ip?: string | null) {
+  await audit(db, {
+    actorId: actor.id, action: "admission.folder_download", entityType: "CandidateJob", entityId: processId, ipAddress: ip,
+    summary: `Baixou a pasta de documentos de ${fullName} (${count} arquivo(s))`,
+  });
 }

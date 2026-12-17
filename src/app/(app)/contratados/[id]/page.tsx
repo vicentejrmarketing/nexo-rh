@@ -3,7 +3,7 @@ import Link from "next/link";
 import { headers } from "next/headers";
 import { Suspense } from "react";
 import {
-  Briefcase, CalendarDots, ChatText, ClockCounterClockwise, FilePdf, FolderOpen, IdentificationCard, ListChecks, UserCircle, UsersThree,
+  Briefcase, CalendarCheck, CalendarDots, ChatText, ClockCounterClockwise, DownloadSimple, FilePdf, FileImage, FolderOpen, FolderSimpleUser, IdentificationCard, ListChecks, UserCircle, UsersThree,
 } from "@phosphor-icons/react/ssr";
 import { Badge, Breadcrumb, InfoList, PageHeader, PageSkeleton, buttonClass } from "@/components/ui";
 import { NoPermission } from "@/components/layout/states";
@@ -11,6 +11,10 @@ import { notFoundCard } from "@/components/layout/not-found-card";
 import { Panel } from "@/components/dashboard/widgets";
 import { AdmissionBadge } from "@/components/admission/status";
 import { AdmissionLink, FileReview, FinishReview, ReopenButton } from "@/components/admission/panel";
+import { ExperienceTimeline } from "@/components/admission/experience";
+import { HireDateEditor } from "@/components/admission/hire-date";
+import { dayKey } from "@/lib/period";
+import { formatBytes } from "@/lib/format";
 import { requirePageActor } from "@/server/auth/current-user";
 import { can } from "@/server/authz/authorize";
 import { DOC_INFO, DOC_KINDS, getHire } from "@/server/modules/admission/service";
@@ -52,6 +56,9 @@ async function Content({ params }: { params: PageProps<"/contratados/[id]">["par
   const children = (Array.isArray(a?.children) ? a.children : []) as { name: string; cpf: string; birthDate: string }[];
   const files = a?.files ?? [];
   const reviewable = canManage && (a?.status === "SUBMITTED" || a?.status === "CHANGES_REQUESTED");
+  const approved = files.filter((f) => f.status === "APPROVED");
+  const folder = DOC_KINDS.map((k) => ({ kind: k, info: DOC_INFO[k], files: approved.filter((f) => f.kind === k) })).filter((g) => g.info.required || g.files.length);
+  const folderMissing = folder.filter((g) => g.info.required && !g.files.length);
 
   return (
     <>
@@ -67,6 +74,43 @@ async function Content({ params }: { params: PageProps<"/contratados/[id]">["par
         }
         actions={<Link href={`/candidatos/${c.id}`} className={buttonClass("secondary")}><UserCircle size={17} /> Perfil do candidato</Link>}
       />
+
+      <div className="mb-5 grid gap-5 xl:grid-cols-2">
+        <Panel title="Contrato de experiência" icon={CalendarCheck}>
+          {p.hiredAt ? <ExperienceTimeline hiredAt={p.hiredAt} /> : <p className="text-[13.5px] text-muted">Data de contratação não registrada.</p>}
+          {canManage && <div className="mt-3"><HireDateEditor processId={p.id} value={p.hiredAt ? dayKey(p.hiredAt) : ""} /></div>}
+        </Panel>
+
+        <Panel title="Pasta do colaborador" icon={FolderSimpleUser}>
+          <div className="flex flex-col gap-3">
+            <p className="text-[13.5px]">
+              {approved.length === 0
+                ? "Ainda não há documentos aprovados. Cada documento que você aprovar entra aqui automaticamente."
+                : folderMissing.length === 0
+                  ? <><strong>Pasta completa.</strong> <span className="text-muted">{approved.length} documento(s) aprovado(s).</span></>
+                  : <><strong>Faltam {folderMissing.length}:</strong> <span className="text-muted">{folderMissing.map((g) => g.info.label).join(", ")}.</span></>}
+            </p>
+            {approved.length > 0 && (
+              <ul className="divide-y divide-line rounded-lg border border-line">
+                {folder.map((g) => (
+                  <li key={g.kind} className="p-2.5 text-[13.5px]">
+                    <p className="font-medium">{g.info.label}</p>
+                    {g.files.length === 0 ? <p className="text-[12.5px] text-muted">Aguardando aprovação.</p> : g.files.map((f) => (
+                      <a key={f.id} href={`/api/admissao/arquivo/${f.id}`} target="_blank" rel="noopener noreferrer" className="mt-0.5 flex items-center gap-1.5 text-[13px] hover:underline">
+                        {f.mimeType === "application/pdf" ? <FilePdf size={15} /> : <FileImage size={15} />} {f.fileName}
+                        <span className="text-[12px] text-muted">· {formatBytes(f.sizeBytes)}{f.reviewedAt ? ` · aprovado em ${formatDate(f.reviewedAt)}` : ""}</span>
+                      </a>
+                    ))}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {approved.length > 0 && (
+              <div><a href={`/api/admissao/pasta/${p.id}`} className={buttonClass("secondary", "sm")}><DownloadSimple size={16} /> Baixar pasta (.zip)</a></div>
+            )}
+          </div>
+        </Panel>
+      </div>
 
       <Panel title="Documentos de admissão" icon={FolderOpen}>
         <AdmissionLink

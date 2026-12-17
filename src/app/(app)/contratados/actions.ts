@@ -4,7 +4,7 @@ import { refresh } from "next/cache";
 import { requireActor } from "@/server/auth/current-user";
 import { clientInfo } from "@/server/auth/session";
 import { toActionError, type ActionResult } from "@/server/errors";
-import { finishReview, generateLink, reopenAdmission, reviewFile } from "@/server/modules/admission/service";
+import { finishReview, generateLink, reopenAdmission, reviewFile, updateHireDate } from "@/server/modules/admission/service";
 
 export async function generateLinkAction(processId: string): Promise<ActionResult<{ path: string }>> {
   try {
@@ -43,6 +43,17 @@ export async function reopenAction(processId: string): Promise<ActionResult> {
   try {
     const { ip } = await clientInfo();
     await reopenAdmission(await requireActor(), processId, ip);
+    refresh();
+    return { ok: true };
+  } catch (e) {
+    return toActionError(e);
+  }
+}
+
+export async function updateHireDateAction(processId: string, date: string): Promise<ActionResult> {
+  try {
+    const { ip } = await clientInfo();
+    await updateHireDate(await requireActor(), processId, date, ip);
     refresh();
     return { ok: true };
   } catch (e) {
