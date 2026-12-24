@@ -14,6 +14,15 @@ teste comportamental, recrutador de IA (Gemini), relatórios e controle de acess
 - **Identidade visual:** preto e amarelo (#111216, #F5B900, #FFFFFF, #F5F5F7).
 - **Publicação:** cada push na `main` publica em produção automaticamente (integração GitHub → Vercel).
 
+Documento original de arquitetura e plano: `docs/ARQUITETURA.md`.
+
+### Histórico de entregas (todas no ar)
+Etapas 1 a 7 do plano (fundação, gestão, funil, entrevistas, WhatsApp oficial, portal público, relatórios) e depois:
+CPF no formulário do portal; exclusão de lojas e candidatos; Contratados com link de documentos de admissão
+(conferência, aprovação/recusa, todos os formatos de imagem); Teste Comportamental; Recrutador de IA (Gemini, com
+painel de validação); acesso personalizado por usuário (o administrador escolhe as partes do sistema);
+contrato de experiência 30/90 dias com avisos; pasta do colaborador com download .zip; ferramenta de migração.
+
 ## 2. Regras do dono (valem sempre)
 
 - Não publicar em produção, não alterar o banco e não contratar/gerar custos **sem autorização explícita**.
