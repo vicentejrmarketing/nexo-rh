@@ -50,14 +50,14 @@ Sobre a Parte 2: o dono recebeu o SQL dela para aplicar no banco **antigo**, mas
 Com a mudança de banco isso deixa de importar: a estrutura do banco **novo** já deve ser criada com todas as
 migrações, inclusive essa, e a Parte 2 é publicada depois da troca de banco.
 
-## 4. Plano da mudança (na ordem)
+## 4. Plano da mudança (na ordem que o dono escolheu: Claude → Supabase → GitHub)
 
-### 4.1 Repositório (feito pelo dono)
-Transferir `vicentejrmarketing/nexo-rh` para a conta nova do GitHub (Settings → General → Transfer ownership).
-Depois, na Vercel (projeto nexo-rh → Settings → Git), religar ao repositório no novo endereço.
-Conferir com um push simples que a Vercel volta a publicar.
+O repositório é público: o Claude novo consegue ler o código antes da transferência do GitHub.
+Enquanto o GitHub não for transferido, o Claude novo **não publica código**; tudo o que precisa ser feito no site
+nessa fase (variáveis da Vercel) o dono faz no painel da Vercel. A ferramenta de migração **já está publicada**.
 
-### 4.2 Supabase novo — estrutura (Claude novo, com o conector do Supabase da conta nova)
+
+### 4.1 Supabase novo — estrutura (Claude novo, com o conector do Supabase da conta nova)
 1. Projeto novo na região **sa-east-1**, plano gratuito (confirmar com o dono que não há custo).
 2. Aplicar **todas** as migrações de `prisma/migrations/` **em ordem**, usando os arquivos do branch
    `em-teste-decisoes` (que tem todas, inclusive a da Parte 2). Cada arquivo já inclui RLS e a policy
@@ -73,19 +73,19 @@ Conferir com um push simples que a Vercel volta a publicar.
    `application/pdf, image/jpeg, image/png, image/webp, image/heic, image/heif, image/avif, image/gif, image/bmp, image/tiff`.
 6. **Não** rodar o seed: os dados (inclusive usuários, perfis e permissões) vêm da migração de dados.
 
-### 4.3 Cópia dos dados e arquivos (tela "Configurações → Migração")
+### 4.2 Cópia dos dados e arquivos (tela "Configurações → Migração")
 1. Na Vercel, criar as variáveis (o dono cola os valores direto na Vercel, nunca no chat):
    - `MIGRACAO_DATABASE_URL` — banco novo com o papel `postgres` (session pooler, porta 5432).
    - `MIGRACAO_SUPABASE_URL` — `https://<ref-novo>.supabase.co`
    - `MIGRACAO_SUPABASE_SECRET_KEY` — chave secreta (service role / `sb_secret_...`) do projeto novo.
-2. Publicar o branch `ferramenta-migracao` (com autorização). A tela só aparece para administradores e só com essas variáveis.
+2. A tela já está no ar (Configurações → Migração); aparece só para administradores e só depois dessas variáveis + um redeploy.
 3. Num horário sem uso: **Verificar → Copiar os dados → Copiar os arquivos → Conferir**.
    - O banco atual é só lido. A cópia dos dados é uma transação única no destino (tudo ou nada).
    - Os arquivos são copiados em lotes e podem ser repetidos (o que já existe é pulado).
    - Diferenças em `activity_logs`, `sessions`, `login_attempts`, `rate_limit_hits` e `notifications` são normais (uso durante a cópia).
    - Para recomeçar: "Limpar o banco novo" (digitar LIMPAR BANCO NOVO). A ferramenta recusa destino igual ao banco atual.
 
-### 4.4 Troca de banco (com autorização)
+### 4.3 Troca de banco (com autorização)
 Na Vercel, trocar: `DATABASE_URL` (papel `nexo_app` no banco novo, no mesmo formato da URL atual — confira se é
 pooler de transação, porta 6543), `SUPABASE_URL`, `SUPABASE_SECRET_KEY`. Fazer um redeploy e conferir login,
 funil, contratados, abrir um currículo e um documento de admissão.
@@ -93,7 +93,12 @@ funil, contratados, abrir um currículo e um documento de admissão.
 **Não trocar** `ENCRYPTION_KEY` (dados criptografados, como o token do WhatsApp, ficariam ilegíveis),
 `FORM_SECRET`, `ADMISSION_SECRET`, `BEHAVIORAL_SECRET`, `GEMINI_API_KEY`, `PUBLIC_SITE_URL`.
 
-### 4.5 Depois
+### 4.4 Repositório (feito pelo dono, por último)
+Transferir `vicentejrmarketing/nexo-rh` para a conta nova do GitHub (Settings → General → Transfer ownership).
+Depois, na Vercel (projeto nexo-rh → Settings → Git), religar ao repositório no novo endereço.
+Conferir com um push simples que a Vercel volta a publicar.
+
+### 4.5 Depois (com o GitHub novo já ligado à Vercel)
 1. Publicar a Parte 2 (`em-teste-decisoes`) com autorização: o banco novo já tem as colunas.
    O branch foi criado a partir de um `main` anterior; junte com a `main` atual e rode os testes antes.
 2. Remover a ferramenta de migração (pasta `src/app/(app)/configuracoes/migracao`, `src/server/modules/migration`,
