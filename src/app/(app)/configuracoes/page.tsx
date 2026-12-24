@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 import {
-  Brain, Building2, ChevronRight, History, KeyRound, ListOrdered, MessageSquareText, BriefcaseBusiness, ShieldCheck, Store, Users, Smartphone,
+  ArrowRightLeft, Brain, Building2, ChevronRight, History, KeyRound, ListOrdered, MessageSquareText, BriefcaseBusiness, ShieldCheck, Store, Users, Smartphone,
   type LucideIcon,
 } from "lucide-react";
 import { Badge, Card, PageHeader, PageSkeleton } from "@/components/ui";
@@ -10,6 +10,7 @@ import { NoPermission } from "@/components/layout/states";
 import { requirePageActor } from "@/server/auth/current-user";
 import { can, type Actor } from "@/server/authz/authorize";
 import type { PermissionKey } from "@/server/authz/catalog";
+import { migrationConfigured } from "@/server/modules/migration/service";
 
 export const metadata: Metadata = { title: "Configurações" };
 
@@ -45,6 +46,10 @@ export default function SettingsPage() {
 async function Content() {
   const actor = await requirePageActor();
   const sections = SECTIONS.filter((s) => visible(actor, s));
+  // Migração para outro Supabase: só aparece para administradores enquanto as chaves do destino estiverem na Vercel.
+  if (actor.roleKey === "ADMIN" && migrationConfigured()) {
+    sections.push({ title: "Migração para o Supabase novo", description: "Copiar dados e arquivos para o banco novo e conferir.", icon: ArrowRightLeft, href: "/configuracoes/migracao", stage: "Uso único", anyOf: "all" });
+  }
   if (sections.length <= 1 && !can(actor, "users.view")) return <NoPermission />;
   return (
     <>
