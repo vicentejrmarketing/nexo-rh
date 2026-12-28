@@ -3,7 +3,8 @@ import { crc32 } from "node:zlib";
 
 // ZIP sem compressão (STORE) gerado em streaming: fotos e PDFs já são comprimidos,
 // e o streaming evita o limite de 4,5 MB de resposta das funções da Vercel.
-export type ZipEntry = { name: string; date: Date; data: () => Promise<Buffer> };
+/** `data` pode devolver null para pular a entrada (ex.: arquivo que não existe mais). */
+export type ZipEntry = { name: string; date: Date; data: () => Promise<Buffer | null> };
 
 function dosTime(d: Date) {
   // Horário de São Paulo, como o RH vê no computador.
@@ -17,11 +18,16 @@ export function zipStream(entries: ZipEntry[]): ReadableStream<Uint8Array> {
   const central: Buffer[] = [];
   let offset = 0;
   let i = 0;
+  let count = 0;
   return new ReadableStream({
     async pull(controller) {
-      if (i < entries.length) {
-        const e = entries[i++];
-        const data = await e.data();
+      let e: ZipEntry | undefined;
+      let data: Buffer | null = null;
+      while (i < entries.length && !data) {
+        e = entries[i++];
+        data = await e.data();
+      }
+      if (e && data) {
         const name = Buffer.from(e.name, "utf8");
         const crc = crc32(data);
         const { time, date } = dosTime(e.date);
@@ -53,13 +59,14 @@ export function zipStream(entries: ZipEntry[]): ReadableStream<Uint8Array> {
         central.push(cd, name);
         controller.enqueue(new Uint8Array(Buffer.concat([local, name, data])));
         offset += 30 + name.length + data.length;
+        count++;
         return;
       }
       const dir = Buffer.concat(central);
       const end = Buffer.alloc(22);
       end.writeUInt32LE(0x06054b50, 0);
-      end.writeUInt16LE(entries.length, 8);
-      end.writeUInt16LE(entries.length, 10);
+      end.writeUInt16LE(count, 8);
+      end.writeUInt16LE(count, 10);
       end.writeUInt32LE(dir.length, 12);
       end.writeUInt32LE(offset, 16);
       controller.enqueue(new Uint8Array(Buffer.concat([dir, end])));

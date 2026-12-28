@@ -85,6 +85,13 @@ nessa fase (variáveis da Vercel) o dono faz no painel da Vercel. A ferramenta d
    - Diferenças em `activity_logs`, `sessions`, `login_attempts`, `rate_limit_hits` e `notifications` são normais (uso durante a cópia).
    - Para recomeçar: "Limpar o banco novo" (digitar LIMPAR BANCO NOVO). A ferramenta recusa destino igual ao banco atual.
 
+**Alternativa sem chaves na Vercel (download):** em Configurações → Migração, "Baixar os dados" gera
+`nexo-rh-dados-AAAA-MM-DD.ndjson.gz` e "Baixar os arquivos" gera um .zip com os caminhos do bucket.
+Importar os dados no banco novo (já com a estrutura): `node scripts/db/import-export.mjs apply <arquivo> <url>`
+(transação única) ou `node scripts/db/import-export.mjs sql <arquivo> <pasta>` para gerar partes SQL e rodar via
+conector/SQL Editor na ordem. A 1ª parte recusa banco com usuários/candidatos/lojas/vagas e troca os registros de
+catálogo criados pelas migrações (permissões) pelos da cópia. Arquivos: enviar as pastas do .zip para o bucket `curriculos`.
+
 ### 4.3 Troca de banco (com autorização)
 Na Vercel, trocar: `DATABASE_URL` (papel `nexo_app` no banco novo, no mesmo formato da URL atual — confira se é
 pooler de transação, porta 6543), `SUPABASE_URL`, `SUPABASE_SECRET_KEY`. Fazer um redeploy e conferir login,

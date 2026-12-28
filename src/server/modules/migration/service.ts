@@ -76,6 +76,20 @@ function conn() {
 }
 
 const q = (name: string) => `"${name.replace(/"/g, '""')}"`;
+export const quoteIdent = q;
+
+export async function tablesOf(c: PoolClient) {
+  return tables(c);
+}
+export async function columnsOf(c: PoolClient) {
+  return columns(c);
+}
+export async function planOf(c: PoolClient, list: string[]) {
+  return plan(c, list);
+}
+export async function fileKeysOf(c: PoolClient) {
+  return fileKeys(c);
+}
 
 async function tables(c: PoolClient) {
   const r = await c.query<{ t: string }>("select tablename as t from pg_tables where schemaname = 'public' order by 1");
