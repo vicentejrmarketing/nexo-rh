@@ -66,6 +66,7 @@ function statements({ meta, rows }, targetCols, batchBytes = 900_000) {
 
 const [mode, file, arg, max] = process.argv.slice(2);
 const data = await read(file);
+if (data.meta.skipped?.length) console.log(`ATENÇÃO: tabelas sem permissão de leitura na origem (não vieram): ${data.meta.skipped.join(", ")}`);
 console.log(`Cópia de ${data.meta.exportedAt}: ${Object.values(data.counts).reduce((a, b) => a + b, 0)} registros em ${data.meta.order.length} tabelas.`);
 if (mode === "sql") {
   mkdirSync(arg, { recursive: true });

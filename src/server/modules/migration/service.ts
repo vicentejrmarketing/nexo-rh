@@ -60,15 +60,21 @@ function assertDifferentProjects() {
   if (src.some((r) => dst.includes(r))) throw new ValidationError({ config: ["O destino é o mesmo projeto Supabase atual."] });
 }
 
+/** Mesmo jeito de conectar que o sistema: se a URL já diz como usar SSL (sslmode), ela manda. */
+export function sslFor(url: string) {
+  if (/localhost|127\.0\.0\.1/.test(url) || /[?&]sslmode=/.test(url)) return undefined;
+  return { rejectUnauthorized: false };
+}
+
 let pools: { source: Pool; target: Pool } | null = null;
 function conn() {
   if (!pools) {
-    const ssl = (url: string) => (/localhost|127\.0\.0\.1/.test(url) ? undefined : { rejectUnauthorized: false });
+    const ssl = sslFor;
     const s = process.env.DATABASE_URL!;
     const t = process.env.MIGRACAO_DATABASE_URL!;
     if (s === t) throw new ValidationError({ config: ["O banco de destino é o mesmo banco atual."] });
     pools = {
-      source: new Pool({ connectionString: s, ssl: ssl(s), max: 2 }),
+      source: new Pool({ connectionString: s, max: 2 }), // igual ao sistema: só a URL decide o SSL
       target: new Pool({ connectionString: t, ssl: ssl(t), max: 2 }),
     };
   }
@@ -109,10 +115,14 @@ async function counts(c: PoolClient, list: string[]) {
   return out;
 }
 
-async function migrations(c: PoolClient) {
+/** Migrações aplicadas. O usuário do sistema pode não ter permissão de ler essa tabela de controle: aí devolve null. */
+async function migrations(c: PoolClient): Promise<string[] | null> {
+  const ok = await c.query<{ ok: boolean }>("select to_regclass('public._prisma_migrations') is not null and has_table_privilege('public._prisma_migrations', 'select') as ok");
+  if (!ok.rows[0]?.ok) return null;
   const r = await c.query<{ m: string }>("select migration_name as m from _prisma_migrations where finished_at is not null and rolled_back_at is null order by 1");
   return r.rows.map((x) => x.m);
 }
+export const migrationsOf = migrations;
 
 /** Ordem de inserção que respeita as chaves estrangeiras; referências da tabela para ela mesma são tratadas à parte. */
 async function plan(c: PoolClient, list: string[]) {
@@ -184,8 +194,8 @@ async function fileKeys(c: PoolClient) {
 // ───────── Etapas ─────────
 
 export type MigrationStatus = {
-  sourceMigrations: string[];
-  targetMigrations: string[];
+  sourceMigrations: string[] | null;
+  targetMigrations: string[] | null;
   missingMigrations: string[];
   tables: { name: string; source: number; target: number | null }[];
   targetEmpty: boolean;
@@ -203,8 +213,9 @@ export async function migrationStatus(actor: Actor): Promise<MigrationStatus> {
     const [sTables, tTables, sMig, tMig] = await Promise.all([tables(s), tables(t), migrations(s), migrations(t)]);
     const sCount = await counts(s, sTables);
     const tCount = await counts(t, tTables);
-    const missing = sMig.filter((m) => !tMig.includes(m));
+    const missing = sMig && tMig ? sMig.filter((m) => !tMig.includes(m)) : [];
     const problems: string[] = [];
+    if (!tMig) problems.push("Não consegui ler o histórico de migrações do banco novo: use o usuário postgres em MIGRACAO_DATABASE_URL.");
     if (missing.length) problems.push(`O banco novo ainda não tem ${missing.length} migração(ões) da estrutura: crie a estrutura completa antes.`);
     const absent = sTables.filter((x) => !tTables.includes(x));
     if (absent.length) problems.push(`Tabelas que faltam no banco novo: ${absent.join(", ")}.`);

@@ -78,7 +78,7 @@ export function MigrationPanel() {
         {status && (
           <Card className="overflow-x-auto p-5">
             {status.problems.length > 0 && <div className="mb-3 flex flex-col gap-2">{status.problems.map((p) => <Alert key={p}>{p}</Alert>)}</div>}
-            <p className="mb-2 text-[13px] text-muted">Banco novo {status.targetEmpty ? "vazio" : "com dados"} · {status.files} arquivo(s) referenciados · migrações no novo: {status.targetMigrations.length} (atual: {status.sourceMigrations.length})</p>
+            <p className="mb-2 text-[13px] text-muted">Banco novo {status.targetEmpty ? "vazio" : "com dados"} · {status.files} arquivo(s) referenciados · migrações no novo: {status.targetMigrations?.length ?? "?"} (atual: {status.sourceMigrations?.length ?? "sem acesso"})</p>
             <table className="w-full text-[13px]">
               <thead className="text-left text-muted"><tr><th className="py-1">Tabela</th><th className="py-1 text-right">Atual</th><th className="py-1 text-right">Novo</th></tr></thead>
               <tbody>{status.tables.map((t) => (

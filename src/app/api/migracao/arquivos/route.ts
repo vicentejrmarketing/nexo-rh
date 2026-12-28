@@ -7,17 +7,18 @@ import { exportFilesStream } from "@/server/modules/migration/export";
 export const maxDuration = 300;
 
 // Cópia dos ARQUIVOS (currículos, documentos, imagens do site) num .zip (só administradores). Só leitura.
-export async function GET() {
+export async function GET(req: Request) {
   const actor = await getActor();
   if (!actor) return NextResponse.json({ error: "Não autenticado." }, { status: 401 });
   try {
     const { ip } = await clientInfo();
-    const { stream } = await exportFilesStream(actor, ip);
+    const part = Number(new URL(req.url).searchParams.get("parte") ?? "1");
+    const { stream, parts } = await exportFilesStream(actor, part, ip);
     const day = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
     return new Response(stream, {
       headers: {
         "Content-Type": "application/zip",
-        "Content-Disposition": `attachment; filename="nexo-rh-arquivos-${day}.zip"`,
+        "Content-Disposition": `attachment; filename="nexo-rh-arquivos-${day}-parte-${part}-de-${parts}.zip"`,
         "Cache-Control": "private, no-store",
         "X-Content-Type-Options": "nosniff",
       },
