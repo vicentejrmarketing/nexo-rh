@@ -1,6 +1,8 @@
 "use server";
 
 import { redirect } from "next/navigation";
+import { after } from "next/server";
+import { requestPasswordReset, resetPassword } from "@/server/auth/password-reset";
 import { z } from "zod";
 import { attemptLogin } from "@/server/auth/login";
 import { changeOwnPassword } from "@/server/auth/account";
@@ -67,4 +69,29 @@ export async function changePasswordAction(_prev: ActionResult<Redirect>, formDa
     return toActionError(e);
   }
   return { ok: true, data: { redirectTo: "/visao-geral?senha=alterada" } };
+}
+
+export async function forgotPasswordAction(_prev: ActionResult<{ sent: boolean }>, formData: FormData): Promise<ActionResult<{ sent: boolean }>> {
+  try {
+    const { ip } = await clientInfo();
+    const send = await requestPasswordReset(String(formData.get("email") ?? ""), ip);
+    if (send) after(() => send().catch((e) => console.error("[esqueci-senha] falha ao enviar e-mail", e)));
+    return { ok: true, data: { sent: true } };
+  } catch (e) {
+    return toActionError(e);
+  }
+}
+
+export async function resetPasswordAction(_prev: ActionResult<Redirect>, formData: FormData): Promise<ActionResult<Redirect>> {
+  try {
+    const { ip } = await clientInfo();
+    await resetPassword(
+      String(formData.get("token") ?? ""),
+      { newPassword: String(formData.get("newPassword") ?? ""), confirmPassword: String(formData.get("confirmPassword") ?? "") },
+      ip,
+    );
+  } catch (e) {
+    return toActionError(e);
+  }
+  return { ok: true, data: { redirectTo: "/login?senha=redefinida" } };
 }

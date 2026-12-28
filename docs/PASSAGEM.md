@@ -21,7 +21,8 @@ Etapas 1 a 7 do plano (fundação, gestão, funil, entrevistas, WhatsApp oficial
 CPF no formulário do portal; exclusão de lojas e candidatos; Contratados com link de documentos de admissão
 (conferência, aprovação/recusa, todos os formatos de imagem); Teste Comportamental; Recrutador de IA (Gemini, com
 painel de validação); acesso personalizado por usuário (o administrador escolhe as partes do sistema);
-contrato de experiência 30/90 dias com avisos; pasta do colaborador com download .zip; ferramenta de migração.
+contrato de experiência 30/90 dias com avisos; pasta do colaborador com download .zip; ferramenta de migração;
+"Esqueci minha senha" por e-mail via Gmail (SMTP_USER/SMTP_PASSWORD na Vercel; tela Configurações → E-mail do sistema).
 
 ## 2. Regras do dono (valem sempre)
 

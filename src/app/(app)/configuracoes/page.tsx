@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 import {
-  ArrowRightLeft, Brain, Building2, ChevronRight, History, KeyRound, ListOrdered, MessageSquareText, BriefcaseBusiness, ShieldCheck, Store, Users, Smartphone,
+  ArrowRightLeft, Brain, Mail, Building2, ChevronRight, History, KeyRound, ListOrdered, MessageSquareText, BriefcaseBusiness, ShieldCheck, Store, Users, Smartphone,
   type LucideIcon,
 } from "lucide-react";
 import { Badge, Card, PageHeader, PageSkeleton } from "@/components/ui";
@@ -21,6 +21,7 @@ const SECTIONS: Section[] = [
   { title: "Histórico de atividades", description: "Quem fez o quê, e quando.", icon: History, href: "/configuracoes/auditoria", anyOf: ["audit.view"] },
   { title: "Minha senha", description: "Trocar a sua senha de acesso.", icon: KeyRound, href: "/trocar-senha", anyOf: "all" },
   { title: "Etapas do funil", description: "As etapas do processo seletivo e a ordem delas.", icon: ListOrdered, href: "/configuracoes/etapas", anyOf: ["settings.manage", "pipeline.view"] },
+  { title: "E-mail do sistema", description: "Conta Gmail que envia o “Esqueci minha senha”.", icon: Mail, href: "/configuracoes/email", anyOf: ["integrations.manage"] },
   { title: "Integração WhatsApp", description: "Conexão com a API oficial da Meta.", icon: Smartphone, href: "/configuracoes/whatsapp", anyOf: ["integrations.manage"] },
   { title: "Lojas", description: "Unidades, responsáveis e status.", icon: Store, href: "/lojas", anyOf: ["stores.manage"] },
   { title: "Cargos", description: "Cargos usados nas vagas e no cadastro de candidatos.", icon: BriefcaseBusiness, href: "/configuracoes/cargos", anyOf: ["settings.manage"] },
